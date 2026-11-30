@@ -73,7 +73,56 @@
                     "order": "DESCENDING"
                 }
             ]
+        },
+        {
+            "collectionGroup": "users",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_verified",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "search_tokens",
+                    "arrayConfig": "CONTAINS"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "challenge_groups",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_public",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "created_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "challenge_groups",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_public",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "search_tokens",
+                    "arrayConfig": "CONTAINS"
+                }
+            ]
         }
     ],
-    "fieldOverrides": []
+    "fieldOverrides": [
+        {
+            "collectionGroup": "challenge_group_nudges",
+            "fieldPath": "expire_at",
+            "ttl": true,
+            "indexes": []
+        }
+    ]
 }

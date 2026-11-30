@@ -1,81 +1,405 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-  	// Default catch-all rule if all else fails. 
+
+    // =====================================================================
+    // Helpers
+    // =====================================================================
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function isSelf(userId) { return signedIn() && me() == userId; }
+
+    // The signed-in user's users/{uid} document. Repeated calls in one
+    // request are fetched (and billed) once.
+    function myProfile() {
+      return get(/databases/$(database)/documents/users/$(me())).data;
+    }
+    // Admin-approved account (the app's sign-in gate).
+    function isVerified() {
+      return signedIn() && myProfile().get('is_verified', false) == true;
+    }
+    function isAdmin() {
+      return signedIn() && myProfile().get('is_admin', false) == true;
+    }
+    function myFullName() {
+      return myProfile().first_name + ' ' + myProfile().last_name;
+    }
+
+    function existing() { return resource.data; }
+    function incoming() { return request.resource.data; }
+    // A new document has no fields beyond [keys].
+    function hasOnlyKeys(keys) { return incoming().keys().hasOnly(keys); }
+    // An update touches no fields beyond [keys].
+    function onlyChanged(keys) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(keys);
+    }
+    // The list [field] gained exactly the signed-in user.
+    function addsMe(field) {
+      let prev = existing().get(field, []);
+      let next = incoming().get(field, []);
+      return !(me() in prev) && me() in next
+        && next.size() == prev.size() + 1 && next.hasAll(prev);
+    }
+    // The list [field] is unchanged apart from the signed-in user.
+    function othersUnchanged(field) {
+      let prev = existing().get(field, []).removeAll([me()]);
+      let next = incoming().get(field, []).removeAll([me()]);
+      return next.size() == prev.size() && next.hasAll(prev);
+    }
+    // The number [field] went up by exactly one.
+    function incrementsByOne(field) {
+      return incoming()[field] == existing().get(field, 0) + 1;
+    }
+    // Less than [minutes] since the document's created_at.
+    function withinMinutes(minutes) {
+      return request.time < existing().created_at + duration.value(minutes, 'm');
+    }
+
+    // Anything not matched below is denied.
     match /{document=**} {
       allow read, write: if false;
     }
-    
-    // IMPORTANT: write is a combination of create, update, delete
-    
+
+    // =====================================================================
+    // Read-only content (written by admins / Cloud Functions)
+    // =====================================================================
+
+    // Read before sign-in (give link, policies).
+    match /links/{linkId} {
+      allow read: if true;
+    }
+
     match /bible_series/{document=**} {
-    	allow write: if false;
-      allow read: if request.auth != null;
+      allow read: if signedIn();
     }
-    
+
     match /media/{mediaId} {
-    	allow write: if false;
-      allow read: if request.auth != null;
+      allow read: if signedIn();
     }
-    
-    match /completions/{document=**} {
-    	allow create: if request.auth.uid == request.resource.data.user_id;
-      allow update, delete: if request.auth.uid == resource.data.user_id;
-      allow read: if request.auth.uid == resource.data.user_id;
-    }
-        
-    match /prayer_requests/{requestId} {
-    	allow create: if request.auth.uid == request.resource.data.user_id;
-      allow delete: if request.auth.uid == resource.data.user_id || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_admin == true;
-      allow read: if request.auth != null;
-      allow update: if request.auth.uid == resource.data.user_id
-      || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_admin == true
-      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['prayed_by']))
-      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reported_by', 'is_approved']));
-    }
-    
-    match /testimonies/{requestId} {
-    	allow create: if request.auth.uid == request.resource.data.user_id;
-      allow delete: if request.auth.uid == resource.data.user_id || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_admin == true;
-      allow read: if request.auth != null;
-      allow update: if request.auth.uid == resource.data.user_id
-      || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_admin == true
-      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['praised_by']))
-      || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reported_by', 'is_approved']));
+
+    // series_progress, written by updateProgress. Readable by everyone
+    // signed in so challenge group members can see each other's progress.
+    match /achievements/{userId} {
+      allow read: if signedIn();
     }
 
     match /notifications/{notificationId} {
-    	allow write: if false;
-      allow read: if request.auth.uid == resource.data.user_id;
-    }
-    
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth.uid == userId || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.is_admin == true;
-    }
-    
-    match /achievements/{userId} {
-    	allow write: if false;
-      allow read: if request.auth.uid == userId;
+      allow read: if signedIn() && existing().user_id == me();
     }
 
-    match /links/{documentId}{
-      allow read: if true;
-      allow write: if false;
+    // =====================================================================
+    // Users
+    // =====================================================================
+
+    match /users/{userId} {
+      // Own profile, admins, and people search (verified users only).
+      allow get: if isSelf(userId) || isAdmin()
+        || (isVerified() && existing().is_verified == true);
+      // Admin queue (unverified users) and people search (verified users).
+      allow list: if isAdmin()
+        || (isVerified() && existing().is_verified == true);
+
+      // Sign-up: always unverified, never admin.
+      allow create: if isSelf(userId)
+        && hasOnlyKeys(['first_name', 'last_name', 'email', 'reports',
+            'is_verified', 'is_admin'])
+        && incoming().first_name is string
+        && incoming().last_name is string
+        && incoming().email is string
+        && incoming().reports == 0
+        && incoming().is_verified == false
+        && incoming().is_admin == false;
+
+      // Users edit their own profile fields, never their verification,
+      // admin flag, report count, email or name. Admins only verify.
+      allow update: if (isSelf(userId)
+          && onlyChanged(['thumbnail', 'profile_photo', 'last_active',
+              'preferred_bible_id', 'search_name', 'search_last_name']))
+        || (isAdmin() && onlyChanged(['is_verified']));
+
+      // Admins reject sign-ups. Users delete their account through
+      // account_deletion_requests.
+      allow delete: if isAdmin();
+
+      // devices, notification_settings, saved_verses.
+      match /{subcollection}/{document=**} {
+        allow read, write: if isSelf(userId);
+      }
     }
-    
-    match /forums/{forumId}{
-      allow read: if true;
-      allow write: if true;
+
+    // Processed by the deleteUser / disableUser functions.
+    match /account_deletion_requests/{requestId} {
+      allow create: if signedIn()
+        && hasOnlyKeys(['account_disabled', 'user_data_deleted', 'user_id',
+            'request_date'])
+        && incoming().user_id == me()
+        && incoming().account_disabled == false
+        && incoming().user_data_deleted == false
+        && incoming().request_date is timestamp;
     }
-    
-  	match /forums/{forumId}/threads/{threadId}{
-      allow read: if true;
-      allow write: if true;
+
+    // =====================================================================
+    // Completions (each user's own)
+    // =====================================================================
+
+    match /completions/{completionId} {
+      allow read, delete: if isSelf(existing().user_id);
+      allow create: if isSelf(incoming().user_id)
+        && hasOnlyKeys(['is_draft', 'content_id', 'is_on_time', 'series_id',
+            'completion_date', 'user_id']);
+      allow update: if isSelf(existing().user_id)
+        && onlyChanged(['is_draft', 'is_on_time', 'completion_date']);
+
+      match /responses/{responseId} {
+        allow read, delete: if isSelf(existing().user_id);
+        allow create: if isSelf(incoming().user_id)
+          && hasOnlyKeys(['user_id', 'responses']);
+        allow update: if isSelf(existing().user_id)
+          && onlyChanged(['responses']);
+      }
     }
-    
-  	match /forums/{forumId}/threads/{threadId}/comments/{commentId}{
-      allow read: if true;
-      allow write: if get(/databases/$(database)/documents/forums/$(forumId)/threads/$(threadId)).data.is_frozen == false;
+
+    // =====================================================================
+    // Prayer requests and testimonies
+    // =====================================================================
+
+    // Approved posts are public to members; unapproved ones only to their
+    // author and admins.
+    function canReadPost() {
+      return existing().is_approved == true
+        || existing().user_id == me()
+        || isAdmin();
+    }
+
+    // New posts start unapproved and open, under the author's real name.
+    function canCreatePost(closedField) {
+      return isVerified()
+        && hasOnlyKeys(['date', 'is_anonymous', 'is_approved', closedField,
+            'request', 'user_id', 'user_snippet'])
+        && incoming().user_id == me()
+        && incoming().request is string
+        && incoming().request.size() > 0
+        && incoming().request.size() < 500
+        && incoming().is_anonymous is bool
+        && incoming().is_approved == false
+        && incoming()[closedField] == false
+        && incoming().date is timestamp
+        && incoming().user_snippet.first_name == myProfile().first_name
+        && incoming().user_snippet.last_name == myProfile().last_name;
+    }
+
+    function canUpdatePost(reactedField, closedField) {
+      return
+        // Admin approves.
+        (isAdmin() && onlyChanged(['is_approved']))
+        // Author marks it answered / archived.
+        || (isSelf(existing().user_id)
+            && onlyChanged([closedField])
+            && incoming()[closedField] == true)
+        // A member prays / says amen (adds themselves once).
+        || (isVerified()
+            && existing().is_approved == true
+            && onlyChanged([reactedField])
+            && addsMe(reactedField))
+        // A member reports it: back to the approval queue.
+        || (isVerified()
+            && existing().is_approved == true
+            && onlyChanged(['reported_by', 'is_approved'])
+            && addsMe('reported_by')
+            && incoming().is_approved == false);
+    }
+
+    function canDeletePost() {
+      return isSelf(existing().user_id) || isAdmin();
+    }
+
+    match /prayer_requests/{requestId} {
+      allow read: if signedIn() && canReadPost();
+      allow create: if canCreatePost('is_answered');
+      allow update: if canUpdatePost('prayed_by', 'is_answered');
+      allow delete: if canDeletePost();
+    }
+
+    match /testimonies/{testimonyId} {
+      allow read: if signedIn() && canReadPost();
+      allow create: if canCreatePost('is_archived');
+      allow update: if canUpdatePost('praised_by', 'is_archived');
+      allow delete: if canDeletePost();
+    }
+
+    // =====================================================================
+    // Series discussion forums
+    // =====================================================================
+
+    match /forums/{forumId} {
+      allow read: if signedIn();
+      // The app never writes forum documents.
+      allow write: if isAdmin();
+
+      match /threads/{threadId} {
+        allow read: if signedIn();
+
+        allow create: if isVerified()
+          && hasOnlyKeys(['title', 'author_id', 'author_name',
+              'author_image_url', 'created_at', 'updated_at',
+              'comment_count', 'is_frozen', 'is_hidden'])
+          && incoming().author_id == me()
+          && incoming().author_name == myFullName()
+          && incoming().title is string
+          && incoming().title.size() > 0
+          && incoming().created_at == request.time
+          && incoming().updated_at == request.time
+          && incoming().comment_count == 0
+          && incoming().is_frozen == false
+          && incoming().is_hidden == false;
+
+        allow update: if
+          // Author edits the title within 15 minutes.
+          (isSelf(existing().author_id)
+            && onlyChanged(['title', 'updated_at'])
+            && incoming().updated_at == request.time
+            && withinMinutes(15))
+          // Admins freeze / hide.
+          || (isAdmin() && onlyChanged(['is_frozen', 'is_hidden']))
+          // Adding a comment bumps the count (same transaction).
+          || (isVerified()
+            && existing().is_frozen == false
+            && onlyChanged(['comment_count'])
+            && incrementsByOne('comment_count'));
+
+        allow delete: if isAdmin();
+
+        match /comments/{commentId} {
+          function threadIsOpen() {
+            return get(/databases/$(database)/documents/forums/$(forumId)/threads/$(threadId)).data.is_frozen == false;
+          }
+
+          allow read: if signedIn();
+
+          allow create: if isVerified() && threadIsOpen()
+            && hasOnlyKeys(['thread_id', 'body', 'author_id', 'author_name',
+                'author_image_url', 'created_at', 'updated_at', 'parent_id',
+                'is_hidden', 'is_deleted', 'liked_by', 'report_count'])
+            && incoming().thread_id == threadId
+            && incoming().author_id == me()
+            && incoming().author_name == myFullName()
+            && incoming().body is string
+            && incoming().body.size() > 0
+            && incoming().created_at == request.time
+            && incoming().updated_at == request.time
+            && incoming().is_hidden == false
+            && incoming().is_deleted == false
+            && incoming().liked_by.size() == 0
+            && incoming().report_count == 0;
+
+          allow update: if isVerified() && threadIsOpen() && (
+            // Author edits within 15 minutes.
+            (isSelf(existing().author_id)
+              && existing().is_deleted == false
+              && onlyChanged(['body', 'updated_at'])
+              && incoming().updated_at == request.time
+              && withinMinutes(15))
+            // Author deletes (soft).
+            || (isSelf(existing().author_id)
+              && onlyChanged(['is_deleted'])
+              && incoming().is_deleted == true)
+            // Like / unlike: only your own entry.
+            || (onlyChanged(['liked_by']) && othersUnchanged('liked_by'))
+            // Report.
+            || (onlyChanged(['report_count']) && incrementsByOne('report_count'))
+          );
+        }
+      }
+    }
+
+    // =====================================================================
+    // Challenge groups (docs/firestore/challenge_groups.md)
+    // =====================================================================
+
+    match /challenge_groups/{groupId} {
+      function validDetails() {
+        return incoming().name is string
+          && incoming().name.size() > 0
+          && incoming().name.size() <= 40
+          && incoming().description is string
+          && incoming().description.size() <= 200
+          && incoming().is_public is bool;
+      }
+      function seats() {
+        return incoming().member_ids.size() + incoming().invited_ids.size();
+      }
+      // In the uid-keyed map [field], only my own entry changed.
+      function onlyMyEntry(field) {
+        return incoming()[field].diff(existing()[field]).affectedKeys()
+          .hasOnly([me()]);
+      }
+
+      // A member invites people: invites are only added, members untouched.
+      function isInvite() {
+        let added = incoming().invites.diff(existing().invites);
+        return me() in existing().member_ids
+          && onlyChanged(['invited_ids', 'invites'])
+          && incoming().invited_ids.hasAll(existing().invited_ids)
+          && added.changedKeys().size() == 0
+          && added.removedKeys().size() == 0
+          && !incoming().invited_ids.hasAny(existing().member_ids)
+          && seats() <= 20;
+      }
+
+      // The creator (still a member) edits the name, description and
+      // visibility.
+      function isEdit() {
+        return me() == existing().created_by
+          && me() in existing().member_ids
+          && onlyChanged(['name', 'description', 'is_public'])
+          && validDetails();
+      }
+
+      // Accept, decline, join with code or a public group, leave: only my
+      // own entries move.
+      function isSelfChange() {
+        return onlyChanged(['member_ids', 'members', 'invited_ids', 'invites'])
+          && othersUnchanged('member_ids')
+          && othersUnchanged('invited_ids')
+          && onlyMyEntry('members')
+          && onlyMyEntry('invites')
+          // No inviting yourself.
+          && (!(me() in incoming().invited_ids)
+              || me() in existing().invited_ids)
+          && seats() <= 20;
+      }
+
+      // get: anyone signed in, so a join code can be looked up (also used by
+      // the app's transactions). list: your own groups / invites, and public
+      // groups ("Find a group").
+      allow get: if signedIn();
+      allow list: if signedIn()
+        && (me() in existing().member_ids
+            || me() in existing().invited_ids
+            || existing().is_public == true);
+
+      allow create:
+      if isVerified()
+        && groupId.matches('[A-HJ-NP-Z2-9]{6}')
+        && hasOnlyKeys(['name', 'description', 'is_public',
+            'created_by', 'created_at', 'member_ids', 'members',
+            'invited_ids', 'invites', 'owner_ids'])
+        && validDetails()
+        && incoming().created_by == me()
+        && incoming().created_at == request.time
+        && incoming().member_ids == [me()]
+        && incoming().members.keys().hasOnly([me()])
+        && incoming().invited_ids.size() == 0
+        && incoming().invites.size() == 0;
+
+      allow update: if isVerified()
+        && (isEdit() || isInvite() || isSelfChange());
+
+      // The last member leaving deletes the group; admins delete groups
+      // (moderating public groups).
+      allow delete: if (isVerified() && existing().member_ids == [me()])
+        || isAdmin();
     }
   }
 }

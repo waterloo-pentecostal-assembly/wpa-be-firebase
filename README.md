@@ -55,6 +55,44 @@ In order to run this application, you need to have appropriate access to the `wp
 2. `cd` into `wpa-be-firebase/function-v2`.
 3. Run `npm test`.
 
+### Integration tests (emulator)
+
+`npm run test:integration` (in `functions-v2`) starts the Firestore emulator, runs `test-integration/`, and stops it. FCM is stubbed, so nothing is sent. It needs `src/config/service-account-dev.json` (or `SERVICE_ACCOUNT_CREDENTIALS`), like local development.
+
+## Challenge groups
+
+Functions in `functions-v2/src/challengeGroups/` (spec: `spec/challenge-group-functions.md`):
+
+| Function | Kind | What it does |
+|---|---|---|
+| `nudgeChallengeGroupMember` | HTTPS callable (`us-central1`) | A member nudges another member. Called by the app by name |
+| `notifyChallengeGroupInvitees` | Firestore trigger, `challenge_groups/{groupId}` | Notifies people who were just invited |
+| `notifyChallengeGroupNewOwners` | Firestore trigger, `challenge_groups/{groupId}` | Notifies members who were just made an owner |
+| `syncChallengeGroupSnippets` | Firestore trigger, `users/{uid}` | Keeps the user's name/photo copies inside groups up to date |
+| `sendChallengeGroupSeriesReminders` | Firestore trigger, `bible_series/{seriesId}` | When a series' `is_active` goes from false to true, reminds group members and invites everyone else to join a group |
+
+**Collection:** `challenge_group_nudges/{callerId}_{memberId}` is the nudge rate limit (one nudge per caller→member pair every 20 hours, across groups). Server-only: the Firestore rules deny it to clients. Documents expire through a TTL policy on `expire_at`, defined in `firestore/firestore.indexes.json` and deployed with `firebase deploy --only firestore:indexes`.
+
+**Notification settings** (in `users/{uid}/notification_settings/{id}`). Unlike the older flags, a **missing field means opted in**; only an explicit `false` opts out:
+
+| Field | Covers |
+|---|---|
+| `challenge_group_nudges` | Nudges |
+| `challenge_group_updates` | Invites, being made an owner |
+| `challenge_group_reminders` | New-series reminders and join prompts |
+
+**Notification types** (`data.notificationType`):
+
+| Type | `data` | Sent by |
+|---|---|---|
+| `challengeGroupNudge` | `groupId` | nudge |
+| `challengeGroupInvite` | `groupId` | invites, series reminders (pending invite) |
+| `challengeGroupOwnerAdded` | `groupId` | new owners |
+| `challengeGroupSeriesStarted` | `groupId` when the user is in exactly one group | series reminders |
+| `challengeGroupJoinPrompt` | none | series reminders |
+
+Notifications are fire and forget: nothing is recorded in Firestore and the triggers don't retry. Turning a series off and on again sends the reminders again.
+
 
 ## Deployment
 
