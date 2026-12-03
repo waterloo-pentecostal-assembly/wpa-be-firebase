@@ -74,7 +74,7 @@ export const nudgeChallengeGroupMember = onCall(async (request) => {
         currentActiveSeries()
     ]);
     const message = buildNudgeMessage({
-        callerFirstName: firstName(callerSnapshot.data()) || firstName(group.members?.[callerId]),
+        callerFirstName: firstName(callerSnapshot.data()) || firstName(group.members?.[callerId]?.user_snippet),
         groupName: groupNameOf(group),
         seriesTitle: series?.title,
         groupId

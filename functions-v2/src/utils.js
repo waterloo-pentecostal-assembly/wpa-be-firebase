@@ -123,13 +123,6 @@ export const buildNewForumThreadPayload = (threadData, params = {}) => {
     });
 };
 
-// Fields copied into prayer_requests.user_snippet. Only changes to these
-// require the snippet to be rewritten.
-export const USER_SNIPPET_FIELDS = ['first_name', 'last_name', 'thumbnail'];
-
-export const userSnippetChanged = (before = {}, after = {}) =>
-    USER_SNIPPET_FIELDS.some((field) => before?.[field] !== after?.[field]);
-
 // Time zone the scheduled jobs run in (dailyEngagementReminder). Calendar-date
 // comparisons for notifications use it too.
 export const APP_TIME_ZONE = 'America/Toronto';

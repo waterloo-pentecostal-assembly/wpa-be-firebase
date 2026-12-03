@@ -2,13 +2,12 @@ import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import * as logger from 'firebase-functions/logger';
 import { errorDetails, mapWithConcurrency } from '../utils.js';
 import {
-    SEND_CONCURRENCY, SETTINGS, buildInviteMessage, groupNameOf, newlyInvitedIds,
+    SEND_CONCURRENCY, SETTINGS, buildInviteMessage, groupNameOf, inviterNameOf, newlyInvitedIds,
 } from './logic.js';
 import { sendToVerifiedUser, userFullName } from './send.js';
 
 const inviterNameFor = async (invite) => {
-    const stored = typeof invite?.invited_by_name === 'string' ? invite.invited_by_name.trim() : '';
-    return stored || await userFullName(invite?.invited_by) || 'Someone';
+    return inviterNameOf(invite) || await userFullName(invite?.invited_by) || 'Someone';
 };
 
 // Notify people who were just invited. Fire and forget: retries are off

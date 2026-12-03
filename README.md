@@ -128,3 +128,32 @@ firebase deploy --only functions:updateSeriesContentSnippetOnWrite
 The code automatically detects the environment and loads the appropriate configuration (`dev` or `prod`) based on the Firebase project currently in use.
 
 **Note:** The `firebase.json` file in the root directory is configured to point to the `functions-v2` directory (`"source": "functions-v2"`). This ensures that running `firebase deploy` deploys the new v2 functions.
+
+### Deploying Firestore Rules and Indexes
+
+Rules live in `firestore/firestore.rules` and indexes (plus field overrides such as TTL policies) in `firestore/firestore.indexes.json`. Run these from `wpa-be-firebase/`, after testing the rules against the emulator.
+
+1. Confirm which project is active (`firebase use`), or pass `--project <id>` to each command.
+2. Check that the rules compile without deploying anything:
+   ```bash
+   firebase deploy --only firestore:rules --dry-run
+   ```
+3. Deploy:
+   ```bash
+   # Rules only
+   firebase deploy --only firestore:rules
+
+   # Indexes only
+   firebase deploy --only firestore:indexes
+
+   # Rules and indexes together
+   firebase deploy --only firestore
+   ```
+4. To deploy to prod without switching the active project, add `--project wpa-be-app`, e.g. `firebase deploy --only firestore:rules --project wpa-be-app`.
+
+**Notes:**
+
+* Always pass `--only`. A bare `firebase deploy` also deploys every Cloud Function.
+* Rules take effect within about a minute. New indexes take a few minutes to build; check their status in the Firebase console under **Firestore → Indexes**.
+* When deploying indexes, the CLI offers to delete any live index that isn't in `firestore.indexes.json`. Answer **No** unless you mean to remove it, and don't pass `--force`, which deletes them without asking. If you create an index in the console, add it to `firestore.indexes.json` too. To see what is live, run `firebase firestore:indexes --project <id>`.
+* The rules end with a catch-all deny, so a new collection used by the app needs its own `match` block before deploying.

@@ -1,6 +1,9 @@
 // Pure challenge-group logic: diffs, copy and audience building. No Firebase
 // imports, so it can be unit tested without credentials.
 import { arrayField, buildNotification } from '../utils.js';
+import { sameSnippet, snippetFullName, userSnippet, userSnippetChanged } from '../userSnippets/snippet.js';
+
+export { userSnippet };
 
 export const NUDGE_COOLDOWN_HOURS = 20;
 export const NUDGE_TTL_DAYS = 2;
@@ -145,22 +148,16 @@ export const buildOwnerAddedMessage = ({ kind, groupName, leaverFullName, actorF
 // Snippets
 // ---------------------------------------------------------------------------
 
-const SNIPPET_FIELDS = ['first_name', 'last_name', 'thumbnail'];
-
-// The user's display fields as the app stores them in group snippets.
-export const userSnippet = (user) => ({
-    first_name: firstName(user),
-    last_name: text(user?.last_name),
-    thumbnail: typeof user?.thumbnail === 'string' ? user.thumbnail : null
-});
-
-export const groupSnippetChanged = (before, after) => {
-    const a = userSnippet(before);
-    const b = userSnippet(after);
-    return SNIPPET_FIELDS.some((field) => a[field] !== b[field]);
-};
+// Members and invitees are stored as uid-keyed entries that carry the
+// standard user_snippet (userSnippets/snippet.js):
+//   members.<uid>: { user_snippet, joined_at }
+//   invites.<uid>: { user_snippet, invited_by, invited_by_snippet, invited_at }
+export const groupSnippetChanged = userSnippetChanged;
 
 const isEntry = (value) => value !== null && typeof value === 'object';
+
+// The inviter's name stored on an invite ('' if none).
+export const inviterNameOf = (invite) => snippetFullName(invite?.invited_by_snippet);
 
 // Field-path updates that bring a group's copies of `user` up to date.
 // Returns { updates: [[pathSegments, value], ...], missing: [path, ...] }.
@@ -179,9 +176,7 @@ export const groupSnippetUpdates = (group, uid, user) => {
             missing.push(`${mapField}.${uid}`);
             return;
         }
-        for (const field of SNIPPET_FIELDS) {
-            if (entry[field] !== snippet[field]) updates.push([[mapField, uid, field], snippet[field]]);
-        }
+        if (!sameSnippet(entry.user_snippet, snippet)) updates.push([[mapField, uid, 'user_snippet'], { ...snippet }]);
     };
 
     if (memberIds.includes(uid)) syncEntry('members');
@@ -189,11 +184,10 @@ export const groupSnippetUpdates = (group, uid, user) => {
 
     // Invites this user sent, while they are still a member.
     if (memberIds.includes(uid)) {
-        const name = fullName(user);
         for (const invitee of unique(invitedIds)) {
             const invite = group?.invites?.[invitee];
-            if (isEntry(invite) && invite.invited_by === uid && invite.invited_by_name !== name) {
-                updates.push([['invites', invitee, 'invited_by_name'], name]);
+            if (isEntry(invite) && invite.invited_by === uid && !sameSnippet(invite.invited_by_snippet, snippet)) {
+                updates.push([['invites', invitee, 'invited_by_snippet'], { ...snippet }]);
             }
         }
     }
@@ -253,7 +247,7 @@ export const buildAudience = (groups) => {
             push(invitesOf, uid, {
                 groupId: id,
                 groupName: name,
-                inviterName: text(invite?.invited_by_name) || 'Someone',
+                inviterName: inviterNameOf(invite) || 'Someone',
                 invitedAt: millis(invite?.invited_at)
             });
         }

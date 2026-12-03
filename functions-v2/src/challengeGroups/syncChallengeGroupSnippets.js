@@ -7,7 +7,9 @@ import { SEND_CONCURRENCY, groupSnippetChanged, groupSnippetUpdates } from './lo
 import { groupsCollection, usersCollection } from './send.js';
 
 // Keep the copies of a user's name and photo inside challenge groups up to
-// date: members.<uid>, invites.<uid>, and invited_by_name on invites they sent.
+// date: members.<uid>.user_snippet, invites.<uid>.user_snippet, and
+// invited_by_snippet on invites they sent. Other copies are kept by
+// userSnippets/syncUserSnippets.js.
 export const syncChallengeGroupSnippets = onDocumentUpdated('/users/{uid}', async (event) => {
     // Ignores writes that don't touch the snippet fields (last_active,
     // search_tokens, ...), including other functions' writes.

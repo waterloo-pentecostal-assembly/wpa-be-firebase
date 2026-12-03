@@ -8,7 +8,6 @@ import {
     tokensUpdate,
     userSearchText,
 } from '../src/search.js';
-import { userSnippetChanged } from '../src/utils.js';
 
 const vectors = JSON.parse(fs.readFileSync(
     new URL('./fixtures/search_tokens_vectors.json', import.meta.url),
@@ -122,28 +121,5 @@ describe('search', () => {
                 [SEARCH_TOKENS_FIELD]: searchTokens('Night Owls'),
             }, groupSearchText)).to.equal(null);
         });
-    });
-});
-
-describe('userSnippetChanged', () => {
-    const base = { first_name: 'Mary', last_name: 'Smith', thumbnail: 'a.jpg' };
-
-    it('is false when only non-snippet fields change', () => {
-        expect(userSnippetChanged(base, { ...base, last_active: 1 })).to.equal(false);
-        expect(userSnippetChanged(base, { ...base, search_tokens: ['ma'] })).to.equal(false);
-    });
-
-    it('is true when a snippet field changes', () => {
-        expect(userSnippetChanged(base, { ...base, first_name: 'Maria' })).to.equal(true);
-        expect(userSnippetChanged(base, { ...base, last_name: 'Jones' })).to.equal(true);
-        expect(userSnippetChanged(base, { ...base, thumbnail: 'b.jpg' })).to.equal(true);
-        const { thumbnail, ...noThumb } = base;
-        expect(thumbnail).to.equal('a.jpg');
-        expect(userSnippetChanged(base, noThumb)).to.equal(true);
-    });
-
-    it('handles missing data', () => {
-        expect(userSnippetChanged(undefined, base)).to.equal(true);
-        expect(userSnippetChanged(undefined, undefined)).to.equal(false);
     });
 });

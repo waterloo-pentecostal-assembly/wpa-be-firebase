@@ -249,35 +249,33 @@ describe('challenge groups', () => {
             expect(groupSnippetChanged(user, { ...user, thumbnail: null })).to.equal(true);
         });
 
+        const snip = (first_name, last_name, thumbnail = null) => ({ first_name, last_name, thumbnail });
         const group = {
             member_ids: ['u', 'm2'],
             members: {
-                u: { first_name: 'Old', last_name: 'Smith', thumbnail: 'gs://b/p.jpg', joined_at: 1 },
-                m2: { first_name: 'Bob', last_name: 'B', thumbnail: null, joined_at: 2 },
+                u: { user_snippet: snip('Old', 'Smith', 'gs://b/p.jpg'), joined_at: 1 },
+                m2: { user_snippet: snip('Bob', 'B'), joined_at: 2 },
             },
             invited_ids: ['i1', 'i2'],
             invites: {
-                i1: { first_name: 'I', last_name: 'One', invited_by: 'u', invited_by_name: 'Old Smith' },
-                i2: { first_name: 'I', last_name: 'Two', invited_by: 'm2', invited_by_name: 'Bob B' },
-                ghost: { invited_by: 'u', invited_by_name: 'Old Smith' },
+                i1: { user_snippet: snip('I', 'One', 'gs://b/i.jpg'), invited_by: 'u', invited_by_snippet: snip('Old', 'Smith', 'gs://b/p.jpg') },
+                i2: { user_snippet: snip('I', 'Two'), invited_by: 'm2', invited_by_snippet: snip('Bob', 'B') },
+                ghost: { invited_by: 'u', invited_by_snippet: snip('Old', 'Smith') },
             },
         };
 
-        it('updates only differing fields, never joined_at', () => {
+        it('replaces whole snippets that differ, never joined_at or other fields', () => {
             const { updates, missing } = groupSnippetUpdates(group, 'u', { first_name: 'Mary', last_name: 'Smith', thumbnail: 'gs://b/p.jpg' });
             expect(updates).to.deep.equal([
-                [['members', 'u', 'first_name'], 'Mary'],
-                [['invites', 'i1', 'invited_by_name'], 'Mary Smith'],
+                [['members', 'u', 'user_snippet'], snip('Mary', 'Smith', 'gs://b/p.jpg')],
+                [['invites', 'i1', 'invited_by_snippet'], snip('Mary', 'Smith', 'gs://b/p.jpg')],
             ]);
             expect(missing).to.deep.equal([]);
         });
 
         it('updates the invite snippet of an invitee', () => {
             const { updates } = groupSnippetUpdates(group, 'i1', { first_name: 'Ivy', last_name: 'One' });
-            expect(updates).to.deep.equal([
-                [['invites', 'i1', 'first_name'], 'Ivy'],
-                [['invites', 'i1', 'thumbnail'], null],
-            ]);
+            expect(updates).to.deep.equal([[['invites', 'i1', 'user_snippet'], snip('Ivy', 'One')]]);
         });
 
         it('returns nothing when everything matches', () => {
@@ -285,10 +283,16 @@ describe('challenge groups', () => {
             expect(updates).to.deep.equal([]);
         });
 
+        it('rewrites entries in the old flat shape', () => {
+            const old = { member_ids: ['u'], members: { u: { first_name: 'Mary', last_name: 'Smith', thumbnail: null } }, invited_ids: [], invites: {} };
+            expect(groupSnippetUpdates(old, 'u', { first_name: 'Mary', last_name: 'Smith' }).updates)
+                .to.deep.equal([[['members', 'u', 'user_snippet'], snip('Mary', 'Smith')]]);
+        });
+
         it('skips missing entries and users no longer in the arrays', () => {
             const g = { member_ids: ['u'], members: {}, invited_ids: [], invites: {} };
             expect(groupSnippetUpdates(g, 'u', user)).to.deep.equal({ updates: [], missing: ['members.u'] });
-            const left = { member_ids: [], members: { u: { first_name: 'Old' } }, invited_ids: ['i1'], invites: group.invites };
+            const left = { member_ids: [], members: { u: { user_snippet: snip('Old', '') } }, invited_ids: ['i1'], invites: group.invites };
             expect(groupSnippetUpdates(left, 'u', user)).to.deep.equal({ updates: [], missing: [] });
         });
     });
@@ -334,9 +338,9 @@ describe('challenge groups', () => {
 
     describe('audience', () => {
         const groups = [
-            { id: 'g1', data: { name: 'Zeta', member_ids: ['a', 'b'], invited_ids: ['c'], invites: { c: { invited_by_name: 'Old', invited_at: ts(1) } } } },
-            { id: 'g2', data: { name: 'Alpha', member_ids: ['a'], invited_ids: ['c'], invites: { c: { invited_by_name: ' Mary ', invited_at: ts(5) } } } },
-            { id: 'g3', data: { name: 'Mid', member_ids: ['a'], invited_ids: ['b', 'd'], invites: { b: { invited_by_name: 'X' } } } },
+            { id: 'g1', data: { name: 'Zeta', member_ids: ['a', 'b'], invited_ids: ['c'], invites: { c: { invited_by_snippet: { first_name: 'Old', last_name: '' }, invited_at: ts(1) } } } },
+            { id: 'g2', data: { name: 'Alpha', member_ids: ['a'], invited_ids: ['c'], invites: { c: { invited_by_snippet: { first_name: ' Mary ', last_name: '' }, invited_at: ts(5) } } } },
+            { id: 'g3', data: { name: 'Mid', member_ids: ['a'], invited_ids: ['b', 'd'], invites: { b: { invited_by_snippet: { first_name: 'X', last_name: '' } } } } },
         ];
         const audience = buildAudience(groups);
 

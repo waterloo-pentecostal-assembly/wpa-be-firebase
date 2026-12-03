@@ -14,9 +14,11 @@ const groups = () => firestore.collection('challenge_groups');
 const series = () => firestore.collection('bible_series');
 const nudges = () => firestore.collection('challenge_group_nudges');
 
-const member = (uid, extra = {}) => ({ first_name: uid, last_name: 'Test', thumbnail: null, joined_at: Timestamp.fromMillis(1), ...extra });
+const snip = (first_name, last_name = 'Test', thumbnail = null) => ({ first_name, last_name, thumbnail });
+// Entries carry the standard user_snippet (userSnippets/snippet.js).
+const member = (uid, snippet = {}) => ({ user_snippet: { ...snip(uid), ...snippet }, joined_at: Timestamp.fromMillis(1) });
 const invite = (by, byName, extra = {}) => ({
-    first_name: 'Inv', last_name: 'Ited', thumbnail: null, invited_by: by, invited_by_name: byName,
+    user_snippet: snip('Inv', 'Ited'), invited_by: by, invited_by_snippet: snip(byName, ''),
     invited_at: Timestamp.now(), ...extra
 });
 
@@ -202,7 +204,7 @@ describe('challenge group functions (emulator)', () => {
             await run(await change(ref, () => ref.update({ name: 'Renamed' })));
             await run(await change(ref, () => ref.update({ 'member_ids': ['a', 'c'], 'members.c': member('c') })));
             await run(await change(ref, () => ref.update({ member_ids: ['a'] })));
-            await run(await change(ref, () => ref.update({ 'members.a.first_name': 'Annie' })));
+            await run(await change(ref, () => ref.update({ 'members.a.user_snippet.first_name': 'Annie' })));
             expect(fcm.sent).to.have.lengthOf(0);
         });
 
@@ -285,33 +287,35 @@ describe('challenge group functions (emulator)', () => {
         beforeEach(async () => {
             await addUser('u', { first_name: 'Old', last_name: 'Name', thumbnail: 'gs://b/old.jpg' });
             await addUser('m');
-            const oldSnippet = { first_name: 'Old', last_name: 'Name', thumbnail: 'gs://b/old.jpg' };
+            const oldSnippet = snip('Old', 'Name', 'gs://b/old.jpg');
             await addGroup('G1', {
                 member_ids: ['u', 'm'],
-                members: { u: { ...oldSnippet, joined_at: joinedAt }, m: member('m') },
+                members: { u: { user_snippet: oldSnippet, joined_at: joinedAt }, m: member('m') },
                 invited_ids: ['x'],
-                invites: { x: invite('u', 'Old Name') },
+                invites: { x: { ...invite('u', 'Old'), invited_by_snippet: oldSnippet } },
             });
             await addGroup('G2', {
                 member_ids: ['m'], members: { m: member('m') },
-                invited_ids: ['u'], invites: { u: { ...invite('m', 'm Test'), ...oldSnippet } },
+                invited_ids: ['u'], invites: { u: { ...invite('m', 'm'), user_snippet: oldSnippet } },
             });
         });
 
-        it('updates members, invites and invited_by_name, and nothing else', async () => {
+        it('updates member, invite and inviter snippets, and nothing else', async () => {
             const ref = firestore.doc('users/u');
             const g1Before = (await groups().doc('G1').get()).data();
             await run(await change(ref, () => ref.update({ first_name: ' New ', thumbnail: null })));
 
+            const fresh = snip('New', 'Name');
             const g1 = (await groups().doc('G1').get()).data();
-            expect(g1.members.u).to.deep.equal({ first_name: 'New', last_name: 'Name', thumbnail: null, joined_at: joinedAt });
-            expect(g1.invites.x.invited_by_name).to.equal('New Name');
+            expect(g1.members.u).to.deep.equal({ user_snippet: fresh, joined_at: joinedAt });
+            expect(g1.invites.x.invited_by_snippet).to.deep.equal(fresh);
             expect(g1.members.m).to.deep.equal(g1Before.members.m);
             expect({ ...g1, members: null, invites: null }).to.deep.equal({ ...g1Before, members: null, invites: null });
-            expect({ ...g1.invites.x, invited_by_name: null }).to.deep.equal({ ...g1Before.invites.x, invited_by_name: null });
+            expect({ ...g1.invites.x, invited_by_snippet: null }).to.deep.equal({ ...g1Before.invites.x, invited_by_snippet: null });
 
             const g2 = (await groups().doc('G2').get()).data();
-            expect(g2.invites.u).to.include({ first_name: 'New', last_name: 'Name', thumbnail: null, invited_by: 'm' });
+            expect(g2.invites.u.user_snippet).to.deep.equal(fresh);
+            expect(g2.invites.u.invited_by).to.equal('m');
         });
 
         it('writes nothing for last_active or search_tokens changes', async () => {
@@ -346,7 +350,7 @@ describe('challenge group functions (emulator)', () => {
             const latest = await change(ref, () => ref.update({ first_name: 'Third' }));
             await run(latest);
             await run(stale); // older event handled last
-            expect((await groups().doc('G1').get()).data().members.u.first_name).to.equal('Third');
+            expect((await groups().doc('G1').get()).data().members.u.user_snippet.first_name).to.equal('Third');
         });
     });
 

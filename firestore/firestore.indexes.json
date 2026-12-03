@@ -1,6 +1,38 @@
 {
     "indexes": [
         {
+            "collectionGroup": "featured_content",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "type",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "start_date",
+                    "order": "DESCENDING"
+                },
+                {
+                    "fieldPath": "end_date",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "devotionals",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_approved",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "published_at",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
             "collectionGroup": "prayer_requests",
             "queryScope": "COLLECTION",
             "fields": [
@@ -38,6 +70,60 @@
             "fields": [
                 {
                     "fieldPath": "user_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "prayer_requests",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "user_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "is_answered",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "prayer_requests",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_approved",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "is_answered",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "testimonies",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_approved",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "is_archived",
                     "order": "ASCENDING"
                 },
                 {
@@ -89,6 +175,20 @@
             ]
         },
         {
+            "collectionGroup": "users",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_verified",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "first_name",
+                    "order": "ASCENDING"
+                }
+            ]
+        },
+        {
             "collectionGroup": "challenge_groups",
             "queryScope": "COLLECTION",
             "fields": [
@@ -123,6 +223,50 @@
             "fieldPath": "expire_at",
             "ttl": true,
             "indexes": []
+        },
+        {
+            "collectionGroup": "threads",
+            "fieldPath": "author_id",
+            "indexes": [
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "DESCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "arrayConfig": "CONTAINS",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION_GROUP"
+                }
+            ]
+        },
+        {
+            "collectionGroup": "comments",
+            "fieldPath": "author_id",
+            "indexes": [
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "DESCENDING",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "arrayConfig": "CONTAINS",
+                    "queryScope": "COLLECTION"
+                },
+                {
+                    "order": "ASCENDING",
+                    "queryScope": "COLLECTION_GROUP"
+                }
+            ]
         }
     ]
 }

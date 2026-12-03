@@ -8,7 +8,7 @@ import {
 import { sendToVerifiedUser, usersCollection } from './send.js';
 
 const actorFirstName = async (after, actorId) => {
-    const fromSnippet = firstName(after.members?.[actorId]);
+    const fromSnippet = firstName(after.members?.[actorId]?.user_snippet);
     if (fromSnippet) return fromSnippet;
     const snapshot = await usersCollection().doc(actorId).get();
     return firstName(snapshot.data());
@@ -35,7 +35,7 @@ export const notifyChallengeGroupNewOwners = onDocumentUpdatedWithAuthContext({
                 kind: notice.kind,
                 groupName,
                 groupId,
-                leaverFullName: notice.kind === 'succession' ? fullName(before.members?.[notice.leaverId]) : '',
+                leaverFullName: notice.kind === 'succession' ? fullName(before.members?.[notice.leaverId]?.user_snippet) : '',
                 actorFirstName: notice.kind === 'madeOwner' ? await actorFirstName(after, notice.actorId) : ''
             });
             await sendToVerifiedUser(ownerId, SETTINGS.updates, message);

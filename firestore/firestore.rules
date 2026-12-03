@@ -26,6 +26,25 @@ service cloud.firestore {
       return myProfile().first_name + ' ' + myProfile().last_name;
     }
 
+    // The standard copy of a user's name and photo on documents they own
+    // (wpa-be-app docs/firestore/user_snippets.md): exactly my profile's
+    // first_name, last_name and thumbnail.
+    function isMySnippet(s) {
+      return s is map
+        && s.keys().hasOnly(['first_name', 'last_name', 'thumbnail'])
+        && s.first_name == myProfile().first_name
+        && s.last_name == myProfile().last_name
+        && s.get('thumbnail', null) == myProfile().get('thumbnail', null);
+    }
+    // What anonymous posts store instead of the author's details.
+    function isAnonymousSnippet(s) {
+      return s is map
+        && s.keys().hasOnly(['first_name', 'last_name', 'thumbnail'])
+        && s.first_name == 'Anonymous'
+        && s.last_name == ''
+        && s.get('thumbnail', null) == null;
+    }
+
     function existing() { return resource.data; }
     function incoming() { return request.resource.data; }
     // A new document has no fields beyond [keys].
@@ -86,6 +105,57 @@ service cloud.firestore {
 
     match /notifications/{notificationId} {
       allow read: if signedIn() && existing().user_id == me();
+    }
+
+    // Home screen "A moment to pause" (verses, pastor's encouragements).
+    // Written by the admin console. The app lists what is featured now
+    // and gets one item by id.
+    match /featured_content/{contentId} {
+      allow read: if signedIn();
+    }
+
+    // Community devotionals. Written by the admin console; the app only
+    // reads approved ones. The app's list query filters on
+    // is_approved == true, so the query satisfies this rule. A get of an
+    // unapproved devotional is denied, and the app shows it as no longer
+    // available.
+    match /devotionals/{devotionalId} {
+      allow read: if signedIn() && existing().is_approved == true;
+    }
+
+    // Feature flags (wpa-be-app docs/firestore/feature_flags.md). The app
+    // listens to the whole collection while signed in; without read access
+    // every feature keeps its default. Written only by the admin portal
+    // (Admin SDK). user_ids are readable by every signed-in user.
+    match /feature_flags/{key} {
+      allow read: if signedIn();
+    }
+
+    // =====================================================================
+    // Bug reports (wpa-be-app docs/firestore/bug_reports.md)
+    // =====================================================================
+
+    // Users only create reports (Profile → Report a Problem), including
+    // unverified users. Admins read them and triage `status`. created_at
+    // is a server timestamp. The diagnostics sections (app, device, ...)
+    // are maps whose contents vary by platform, so only their names are
+    // checked.
+    match /bug_reports/{reportId} {
+      allow create: if signedIn()
+        && hasOnlyKeys(['user_id', 'user_snippet', 'category',
+            'description', 'summary', 'status', 'created_at',
+            'app', 'device', 'display', 'accessibility', 'locale',
+            'notifications', 'account', 'session'])
+        && incoming().user_id == me()
+        && isMySnippet(incoming().user_snippet)
+        && incoming().status == 'new'
+        && incoming().category in
+            ['not_working', 'looks_wrong', 'crash', 'other']
+        && incoming().description is string
+        && incoming().description.size() > 0
+        && incoming().description.size() <= 2000
+        && incoming().created_at == request.time;
+      allow read, update: if isAdmin();
     }
 
     // =====================================================================
@@ -172,7 +242,10 @@ service cloud.firestore {
         || isAdmin();
     }
 
-    // New posts start unapproved and open, under the author's real name.
+    // New posts start unapproved and open, under the author's real name, or
+    // the anonymous placeholder on anonymous posts. The released 3.0.1 app
+    // writes the real name (names only checked) on anonymous posts too; a
+    // function replaces it right after (anonymizePrayerRequest / Testimony).
     function canCreatePost(closedField) {
       return isVerified()
         && hasOnlyKeys(['date', 'is_anonymous', 'is_approved', closedField,
@@ -185,8 +258,10 @@ service cloud.firestore {
         && incoming().is_approved == false
         && incoming()[closedField] == false
         && incoming().date is timestamp
-        && incoming().user_snippet.first_name == myProfile().first_name
-        && incoming().user_snippet.last_name == myProfile().last_name;
+        && ((incoming().user_snippet.first_name == myProfile().first_name
+              && incoming().user_snippet.last_name == myProfile().last_name)
+            || (incoming().is_anonymous == true
+              && isAnonymousSnippet(incoming().user_snippet)));
     }
 
     function canUpdatePost(reactedField, closedField) {
@@ -242,10 +317,13 @@ service cloud.firestore {
 
         allow create: if isVerified()
           && hasOnlyKeys(['title', 'author_id', 'author_name',
-              'author_image_url', 'created_at', 'updated_at',
+              'author_image_url', 'user_snippet', 'created_at', 'updated_at',
               'comment_count', 'is_frozen', 'is_hidden'])
           && incoming().author_id == me()
           && incoming().author_name == myFullName()
+          // Optional: the released 3.0.1 app writes only the flat fields.
+          && (!('user_snippet' in incoming())
+              || isMySnippet(incoming().user_snippet))
           && incoming().title is string
           && incoming().title.size() > 0
           && incoming().created_at == request.time
@@ -279,11 +357,14 @@ service cloud.firestore {
 
           allow create: if isVerified() && threadIsOpen()
             && hasOnlyKeys(['thread_id', 'body', 'author_id', 'author_name',
-                'author_image_url', 'created_at', 'updated_at', 'parent_id',
-                'is_hidden', 'is_deleted', 'liked_by', 'report_count'])
+                'author_image_url', 'user_snippet', 'created_at', 'updated_at',
+                'parent_id', 'is_hidden', 'is_deleted', 'liked_by',
+                'report_count'])
             && incoming().thread_id == threadId
             && incoming().author_id == me()
             && incoming().author_name == myFullName()
+            && (!('user_snippet' in incoming())
+                || isMySnippet(incoming().user_snippet))
             && incoming().body is string
             && incoming().body.size() > 0
             && incoming().created_at == request.time
