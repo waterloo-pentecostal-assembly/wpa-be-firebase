@@ -266,8 +266,9 @@ service cloud.firestore {
 
     function canUpdatePost(reactedField, closedField) {
       return
-        // Admin approves.
-        (isAdmin() && onlyChanged(['is_approved']))
+        // Admin approves, or rejects (is_rejected; the post is kept so its
+        // author sees it as rejected).
+        (isAdmin() && onlyChanged(['is_approved', 'is_rejected']))
         // Author marks it answered / archived.
         || (isSelf(existing().user_id)
             && onlyChanged([closedField])
@@ -416,6 +417,18 @@ service cloud.firestore {
           .hasOnly([me()]);
       }
 
+      // Owners: `owner_ids`, or the creator on older groups without it.
+      function ownersOf(data) {
+        return data.get('owner_ids', [data.created_by]);
+      }
+      // I own the group and am still in it.
+      function isOwner() {
+        return me() in ownersOf(existing()) && me() in existing().member_ids;
+      }
+      function changes(field) {
+        return incoming().diff(existing()).affectedKeys().hasAny([field]);
+      }
+
       // A member invites people: invites are only added, members untouched.
       function isInvite() {
         let added = incoming().invites.diff(existing().invites);
@@ -428,19 +441,70 @@ service cloud.firestore {
           && seats() <= 20;
       }
 
-      // The creator (still a member) edits the name, description and
-      // visibility.
+      // An owner edits the name, description and visibility.
       function isEdit() {
-        return me() == existing().created_by
-          && me() in existing().member_ids
+        return isOwner()
           && onlyChanged(['name', 'description', 'is_public'])
           && validDetails();
+      }
+
+      // An owner makes one more member an owner (`owner_ids` is written in
+      // full, so older groups get the field).
+      function isMakeOwner() {
+        let before = ownersOf(existing());
+        let after = incoming().owner_ids;
+        return isOwner()
+          && onlyChanged(['owner_ids'])
+          && after is list
+          && after.hasAll(before)
+          && after.size() == before.size() + 1
+          && existing().member_ids.hasAll(after.removeAll(before));
+      }
+
+      // An owner removes one member who isn't an owner.
+      function isRemoveMember() {
+        let removed = existing().member_ids.removeAll(incoming().member_ids);
+        return isOwner()
+          && onlyChanged(['member_ids', 'members'])
+          && removed.size() == 1
+          && incoming().member_ids.size() == existing().member_ids.size() - 1
+          && !ownersOf(existing()).hasAny(removed)
+          && incoming().members.diff(existing().members).affectedKeys()
+              .hasOnly(removed);
+      }
+
+      // I'm an owner and this write takes me out of the group.
+      function ownerIsLeaving() {
+        return me() in ownersOf(existing())
+          && me() in existing().member_ids
+          && !(me() in incoming().member_ids);
+      }
+
+      // An owner leaving drops out of `owner_ids`; the last owner names one
+      // remaining member as the next owner. The group keeps an owner.
+      function isOwnerLeaving() {
+        let before = ownersOf(existing());
+        let after = incoming().get('owner_ids', []);
+        let kept = before.removeAll([me()]);
+        let added = after.removeAll(kept);
+        return me() in before
+          && me() in existing().member_ids
+          && !(me() in incoming().member_ids)
+          && !(me() in after)
+          && added.size() <= 1
+          && incoming().member_ids.hasAll(added)
+          && (added.size() == 0 || !incoming().member_ids.hasAny(kept))
+          && incoming().member_ids.hasAny(after);
       }
 
       // Accept, decline, join with code or a public group, leave: only my
       // own entries move.
       function isSelfChange() {
-        return onlyChanged(['member_ids', 'members', 'invited_ids', 'invites'])
+        return onlyChanged(['member_ids', 'members', 'invited_ids', 'invites',
+            'owner_ids'])
+          // An owner leaving must update owner_ids (so the group is never
+          // left without an owner); nobody else may touch it.
+          && (changes('owner_ids') ? isOwnerLeaving() : !ownerIsLeaving())
           && othersUnchanged('member_ids')
           && othersUnchanged('invited_ids')
           && onlyMyEntry('members')
@@ -475,11 +539,13 @@ service cloud.firestore {
         && incoming().invites.size() == 0;
 
       allow update: if isVerified()
-        && (isEdit() || isInvite() || isSelfChange());
+        && (isEdit() || isInvite() || isSelfChange() || isMakeOwner()
+            || isRemoveMember());
 
-      // The last member leaving deletes the group; admins delete groups
-      // (moderating public groups).
-      allow delete: if (isVerified() && existing().member_ids == [me()])
+      // Owners delete their group; the last member leaving deletes it;
+      // admins delete groups (moderating public groups).
+      allow delete: if (isVerified()
+          && (existing().member_ids == [me()] || isOwner()))
         || isAdmin();
     }
   }

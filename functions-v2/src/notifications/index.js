@@ -14,3 +14,4 @@ export * from './forumCommentLike.js';
 export * from './testimonyPraised.js';
 export * from './newTestimonyForApproval.js';
 export * from './newPrayerRequestForApproval.js';
+export * from './postModeration.js';

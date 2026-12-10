@@ -1,6 +1,7 @@
 import * as logger from 'firebase-functions/logger';
 import { firestore, messaging } from './firebase.js';
 import { deadTokens, errorDetails, settingEnabled, tokenFailures } from './utils.js';
+import { changeTopicSubscription } from './notifications/topicSubscriptions.js';
 
 const userRef = (userId) => firestore.collection('users').doc(userId);
 
@@ -18,10 +19,11 @@ export const getNotificationSettings = async (userId) => {
 
 // Device tokens for a user who has `settingKey` turned on, otherwise [].
 // A user with no settings doc gets nothing. With defaultWhenMissing, a
-// missing `settingKey` counts as on (see settingEnabled).
+// missing `settingKey` counts as on (see settingEnabled). A null
+// `settingKey` means no setting applies: all the user's devices.
 export const getOptedInDeviceTokens = async (userId, settingKey, { defaultWhenMissing = false } = {}) => {
-    const settings = await getNotificationSettings(userId);
-    if (!settingEnabled(settings, settingKey, defaultWhenMissing)) {
+    const settings = settingKey === null ? null : await getNotificationSettings(userId);
+    if (settingKey !== null && !settingEnabled(settings, settingKey, defaultWhenMissing)) {
         logger.info('User has not enabled notification setting, skipping', { userId, settingKey });
         return [];
     }
@@ -65,21 +67,22 @@ export const currentActiveSeries = async () => {
 };
 
 // Subscribe (or unsubscribe) tokens to each topic. Every topic is attempted
-// even if one FCM call fails.
+// even if one FCM call fails. Falls back to the legacy Instance ID API when
+// the service account lacks the v1 topic permissions (see topicSubscriptions.js).
 export const updateTopicSubscriptions = async (tokens, topics, subscribe) => {
     const action = subscribe ? 'subscribeToTopic' : 'unsubscribeFromTopic';
     for (const topic of topics) {
         try {
-            const response = await messaging[action](tokens, topic);
+            const response = await changeTopicSubscription(messaging, tokens, topic, subscribe);
+            const counts = { topic, successCount: response.successCount, legacyCount: response.legacyCount };
             if (response.failureCount > 0) {
                 logger.warn(`${action} failed for some tokens`, {
-                    topic,
-                    successCount: response.successCount,
+                    ...counts,
                     failureCount: response.failureCount,
                     failures: tokenFailures(response)
                 });
             } else {
-                logger.info(action, { topic, successCount: response.successCount });
+                logger.info(action, counts);
             }
         } catch (error) {
             logger.error(`${action} failed`, { topic, error: errorDetails(error) });
@@ -134,7 +137,7 @@ const removeDeadTokens = async (userId, tokens, response) => {
 };
 
 // Send a message built with buildNotification() to one user's opted-in
-// devices and remove dead tokens. Having no tokens, or being opted out, is a
+// devices (all devices when settingKey is null) and remove dead tokens. Having no tokens, or being opted out, is a
 // silent no-op. Unlike sendToDevices, an unexpected FCM error is thrown so the
 // caller can react (per-token failures are reported in the response, not
 // thrown). Returns { tokens, successCount, failureCount }.

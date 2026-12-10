@@ -19,7 +19,7 @@ export const testimonyPraised = onDocumentUpdated('/testimonies/{documentId}', a
 
     await sendToDevices(deviceTokens, buildNotification({
         title: 'Someone praised your testimony!',
-        body: `Testimony: ${newValue.testimony || newValue.body || 'Testimony'}`,
+        body: `Testimony: ${newValue.request || 'Testimony'}`,
         notificationType: 'testimonyPraised'
     }));
 });

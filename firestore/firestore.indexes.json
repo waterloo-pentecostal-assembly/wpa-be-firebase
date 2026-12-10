@@ -133,6 +133,24 @@
             ]
         },
         {
+            "collectionGroup": "testimonies",
+            "queryScope": "COLLECTION",
+            "fields": [
+                {
+                    "fieldPath": "is_archived",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "user_id",
+                    "order": "ASCENDING"
+                },
+                {
+                    "fieldPath": "date",
+                    "order": "DESCENDING"
+                }
+            ]
+        },
+        {
             "collectionGroup": "bible_series",
             "queryScope": "COLLECTION",
             "fields": [
