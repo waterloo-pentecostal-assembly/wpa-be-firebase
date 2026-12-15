@@ -94,6 +94,32 @@ Functions in `functions-v2/src/challengeGroups/` (spec: `spec/challenge-group-fu
 Notifications are fire and forget: nothing is recorded in Firestore and the triggers don't retry. Turning a series off and on again sends the reminders again.
 
 
+## Daily engagement reminder
+
+`dailyEngagementReminder` (`functions-v2/src/notifications/dailyEngagementReminder.js`, logic in `dailyReminderLogic.js`) runs every half hour. Each run:
+
+1. Reads every opted-in user's reminder settings (one small doc each; users are in different time zones, so whose half hour it is can't be a query).
+2. Keeps the users whose chosen time is the current half hour **in their own time zone**.
+3. For each of them, finds the active series' day dated today in their zone (the same way the app picks today's day on the device). No day today: nothing is sent.
+4. Skips users who have already done **today's** engagement: a completion that isn't a draft for any of today's contents (the rule the app and `updateProgress` use for a done day). Catching up on another day doesn't count.
+5. Sends to everyone else's devices directly (`sendToUser`), not through the `daily_engagement_reminder` FCM topic. Devices are still subscribed to that topic, but nothing sends to it any more.
+
+**Settings** (in `users/{uid}/notification_settings/{id}`):
+
+| Field | Meaning |
+|---|---|
+| `daily_engagement_reminder` | On/off (bool), as before |
+| `daily_engagement_reminder_time` | `"HH:mm"`, 24-hour local time, on the hour or half hour (`"07:00"`, `"19:30"`). Missing or invalid means `"10:00"` |
+| `time_zone` | IANA zone of the user's device (`"America/Halifax"`). The app updates it when a session starts, when the app comes back to the foreground and the zone has changed, and when the time is saved. Missing or invalid means `America/Toronto` (`APP_TIME_ZONE`). Only `Area/City` names (and `UTC`/`GMT`) are accepted: Intl also accepts some abbreviations as legacy aliases with other meanings (`AST` is Alaska, `EST` Panama) |
+
+Users on app builds from before reminder times have neither field, so they get the reminder at 10:00 Toronto time as before, now also skipped once they've engaged.
+
+The job runs on the hour and half hour, so zones with a 45-minute offset (Nepal, Chatham Islands) get the reminder 15 minutes after their chosen time.
+
+**Index** (in `firestore/firestore.indexes.json`): the collection-group single-field index on `notification_settings.daily_engagement_reminder`. Deploy the indexes before the function, or the runs fail with `FAILED_PRECONDITION`.
+
+**Cost:** each run reads one settings doc per opted-in user (48 runs a day), plus one completions query per user who's due. Fine at the app's size; past a few thousand opted-in users, keep a list of the zones in use and query by zone and time instead.
+
 ## Deployment
 
 There are two environments: `dev` (`wpa-be-app-dev`) and `prod` (`wpa-be-app`).

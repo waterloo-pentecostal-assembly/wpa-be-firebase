@@ -22,6 +22,9 @@ export const deepGet = (map, path, def) => {
 // User-toggleable FCM topics. Keys must match notification_settings fields
 // and the topic each sender publishes to. Keep senders and subscribers
 // reading from this list so they cannot drift apart.
+// Nothing sends to daily_engagement_reminder any more (dailyEngagementReminder
+// sends to each user's devices so it can skip users who already engaged); the
+// subscription is kept so devices stay subscribed if that is ever rolled back.
 export const NOTIFICATION_TOPICS = [
     'daily_engagement_reminder',
     'new_forum_thread',
@@ -123,8 +126,9 @@ export const buildNewForumThreadPayload = (threadData, params = {}) => {
     });
 };
 
-// Time zone the scheduled jobs run in (dailyEngagementReminder). Calendar-date
-// comparisons for notifications use it too.
+// Time zone the scheduled jobs run in, and the reminder's zone for users
+// with none saved (older app builds). Calendar-date comparisons for
+// notifications use it too.
 export const APP_TIME_ZONE = 'America/Toronto';
 
 // Whether a notification setting is on. Existing settings are opt-in (missing

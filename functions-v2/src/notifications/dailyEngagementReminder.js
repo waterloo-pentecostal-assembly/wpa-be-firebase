@@ -1,41 +1,96 @@
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { getActiveBibleSeries, sendToTopic } from '../helpers.js';
-import { APP_TIME_ZONE, buildNotification } from '../utils.js';
+import * as logger from 'firebase-functions/logger';
+import { firestore } from '../firebase.js';
+import { getActiveBibleSeries, sendToUser } from '../helpers.js';
+import { APP_TIME_ZONE, buildNotification, errorDetails, mapWithConcurrency } from '../utils.js';
+import {
+    REMINDER_ENABLED_FIELD, REMINDER_TIME_FIELD, TIME_ZONE_FIELD, completedToday, dueRecipients,
+    todaysContentIds
+} from './dailyReminderLogic.js';
 
-// Docs: https://firebase.google.com/docs/reference/admin/node/admin.messaging.Messaging-1
+const SEND_CONCURRENCY = 10;
 
-// Currently, this will send a notification to all users subscribed to
-// the daily_engagement_reminder topic whether or not they already completed
-// the engagement by the time the notification is sent.
-// To fix this, we would have to handle subscriptions outside of the topics
-// feature in FCM.
-export const dailyEngagementReminder = onSchedule({
-    schedule: '0 10 * * *', // 10 a.m. everyday
-    timeZone: APP_TIME_ZONE
-}, async () => {
-    const today = new Date().toDateString();
+// Every opted-in user's reminder settings. Users are in different zones, so
+// whose half hour it is can't be a query; this reads one small doc per
+// opted-in user per run (only the fields the reminder needs).
+const enabledSettings = async () => {
+    const snapshot = await firestore.collectionGroup('notification_settings')
+        .where(REMINDER_ENABLED_FIELD, '==', true)
+        .select(REMINDER_ENABLED_FIELD, REMINDER_TIME_FIELD, TIME_ZONE_FIELD)
+        .get();
+    return snapshot.docs.map((doc) => ({
+        // users/{uid}/notification_settings/{id}
+        userId: doc.ref.parent.parent.id,
+        data: doc.data()
+    }));
+};
 
-    // Get the current Bible Series
-    const bibleSeriesDoc = await getActiveBibleSeries();
-    if (!bibleSeriesDoc) return;
+// Whether the user has finished any of today's contents. Not filtered on
+// is_draft in the query: completedToday ignores drafts.
+const didTodaysEngagement = async (userId, contentIds) => {
+    const snapshot = await firestore.collection('completions')
+        .where('user_id', '==', userId)
+        .where('content_id', 'in', contentIds)
+        .get();
+    return completedToday(snapshot.docs.map((doc) => doc.data()), contentIds);
+};
 
-    const bibleSeries = bibleSeriesDoc.data();
-    const contentSnippet = bibleSeries['series_content_snippet'];
+export const buildDailyReminder = (seriesId, seriesTitle) => buildNotification({
+    title: 'Daily Engagement Reminder',
+    body: `Don't forget to engage with ${seriesTitle || 'the series'} today!`,
+    notificationType: 'dailyEngagementReminder',
+    data: { bibleSeriesId: seriesId }
+});
 
-    // Check if an engagement is scheduled for today
-    const engagementExists = Array.isArray(contentSnippet) && contentSnippet.some((element) => {
-        // Check if element.date is Timestamp or has toDate
-        const engagementDate = element['date'].toDate ? element['date'].toDate() : new Date(element['date'].seconds * 1000);
-        return engagementDate.toDateString() === today;
+// Every half hour: remind the users whose chosen time it is in their own time
+// zone, if the active series has an engagement on their today, unless they've
+// already done it. Catching up on another day doesn't count. This is one run
+// at `now`; it returns the counts it logs (null when nobody is due).
+export const runDailyReminders = async (now) => {
+    const seriesDoc = await getActiveBibleSeries();
+    if (!seriesDoc) return null;
+    const series = seriesDoc.data();
+
+    const due = dueRecipients(now, await enabledSettings(), APP_TIME_ZONE);
+    if (due.length === 0) return null;
+
+    // "Today" depends on the zone; work it out once per zone.
+    const todayIn = new Map();
+    const contentIdsFor = (timeZone) => {
+        if (!todayIn.has(timeZone)) todayIn.set(timeZone, todaysContentIds(series, now, timeZone));
+        return todayIn.get(timeZone);
+    };
+
+    const message = buildDailyReminder(seriesDoc.id, series.title);
+    const counts = { due: due.length, noEngagementToday: 0, alreadyDone: 0, sent: 0, noDevices: 0, failures: 0 };
+    await mapWithConcurrency(due, SEND_CONCURRENCY, async ({ userId, timeZone }) => {
+        try {
+            const contentIds = contentIdsFor(timeZone);
+            if (!contentIds) {
+                counts.noEngagementToday++;
+                return;
+            }
+            if (await didTodaysEngagement(userId, contentIds)) {
+                counts.alreadyDone++;
+                return;
+            }
+            const result = await sendToUser(userId, null, message);
+            if (result.tokens === 0) counts.noDevices++;
+            else counts.sent++;
+            counts.failures += result.failureCount;
+        } catch (error) {
+            counts.failures++;
+            logger.error('Error sending daily engagement reminder', { userId, timeZone, error: errorDetails(error) });
+        }
     });
+    logger.info('Daily engagement reminders', { seriesId: seriesDoc.id, ...counts });
+    return counts;
+};
 
-    if (engagementExists) {
-        await sendToTopic(buildNotification({
-            title: 'Daily Engagement Reminder',
-            body: `Don't forget to engage with ${bibleSeries['title']} today!`,
-            notificationType: 'dailyEngagementReminder',
-            data: { bibleSeriesId: bibleSeriesDoc.id },
-            topic: 'daily_engagement_reminder'
-        }));
-    }
+export const dailyEngagementReminder = onSchedule({
+    schedule: '0,30 * * * *',
+    timeZone: APP_TIME_ZONE,
+    timeoutSeconds: 300
+}, async () => {
+    await runDailyReminders(new Date());
 });
